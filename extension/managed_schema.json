@@ -1,0 +1,34 @@
+{
+  "type": "object",
+  "properties": {
+    "autofillMode": {
+      "title": "Auto-fill mode",
+      "description": "enabled: users can fill codes by click and automatically on linked sites. clickOnly: only the Fill button. disabled: no filling at all. Default: enabled.",
+      "type": "string",
+      "enum": ["enabled", "clickOnly", "disabled"]
+    },
+    "autoLockMinutes": {
+      "title": "Forced auto-lock (minutes)",
+      "description": "Locks an encrypted vault after this many minutes of inactivity. Users cannot change it. 1-1440.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1440
+    },
+    "updateChannel": {
+      "title": "Update channel",
+      "description": "stable: check GitHub releases. prerelease: include pre-releases. disabled: hide the update check (updates are deployed by IT).",
+      "type": "string",
+      "enum": ["stable", "prerelease", "disabled"]
+    },
+    "allowExport": {
+      "title": "Allow backup export",
+      "description": "Set to false to hide the Export button.",
+      "type": "boolean"
+    },
+    "requireMasterPassword": {
+      "title": "Require a master password",
+      "description": "When true, accounts can only be added after the user enables master-password encryption.",
+      "type": "boolean"
+    }
+  }
+}

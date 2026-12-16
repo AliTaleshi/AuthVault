@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="auto" class="scan">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AuthVault – Scan QR with camera</title>
+  <link rel="stylesheet" href="popup.css">
+  <link rel="stylesheet" href="scan.css">
+</head>
+<body class="scan-page">
+  <main class="scan-card">
+    <h1>Scan a QR code</h1>
+    <div class="tabs">
+      <button id="tab-camera" class="tab active" type="button">Camera</button>
+      <button id="tab-file" class="tab" type="button">Upload image</button>
+    </div>
+    <p id="status" class="status">Starting camera…</p>
+    <div id="pane-file" class="dropzone hidden" tabindex="0">
+      <b>Drop a QR image here</b>
+      <span>or paste it (Ctrl/Cmd+V)</span>
+      <button id="btn-choose" class="btn" type="button">Choose image…</button>
+      <input id="file-input" type="file" accept="image/*" hidden>
+    </div>
+    <div class="viewfinder" id="pane-camera">
+      <video id="video" playsinline muted></video>
+      <div class="frame"></div>
+    </div>
+    <p class="hint" id="hint">Hold the QR code in front of your camera. Nothing leaves your device.</p>
+    <div class="actions" id="cam-actions">
+      <select id="camera-select" class="hidden" aria-label="Camera"></select>
+      <button id="btn-retry" class="btn hidden" type="button">Try again</button>
+    </div>
+  </main>
+  <script src="lib/jsQR.js"></script>
+  <script src="scan.js"></script>
+</body>
+</html>

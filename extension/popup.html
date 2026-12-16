@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AuthVault</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <div id="app">
+
+    <!-- ============================ LOCK ============================ -->
+    <section id="view-lock" class="view hidden">
+      <div class="lock-wrap">
+        <div class="lock-logo"><img src="icons/icon128.png" alt="" width="72" height="72"></div>
+        <h1>AuthVault is locked</h1>
+        <p class="muted">Enter your master password to see your codes.</p>
+        <form id="lock-form" autocomplete="off">
+          <div class="input-wrap">
+            <input id="lock-password" type="password" placeholder="Master password" required>
+          </div>
+          <div id="lock-error" class="error" role="alert"></div>
+          <button class="btn primary block" type="submit">Unlock</button>
+        </form>
+        <button id="btn-reset" class="link danger-link" type="button">Forgot password? Erase vault</button>
+      </div>
+    </section>
+
+    <!-- ============================ LIST ============================ -->
+    <section id="view-list" class="view hidden">
+      <header class="topbar">
+        <div class="brand">
+          <img src="icons/icon32.png" alt="" width="24" height="24">
+          <span>AuthVault</span>
+        </div>
+        <div class="actions">
+          <button id="btn-lock" class="icon-btn hidden" title="Lock now" aria-label="Lock now"></button>
+          <button id="btn-settings" class="icon-btn" title="Settings" aria-label="Settings"></button>
+        </div>
+      </header>
+      <div class="searchbar" id="searchbar">
+        <span class="search-icon" id="search-icon"></span>
+        <input id="search" type="search" placeholder="Search accounts…" autocomplete="off" spellcheck="false">
+      </div>
+      <main id="list" class="scroll"></main>
+      <footer class="bottombar">
+        <button id="btn-add" class="btn primary block"></button>
+      </footer>
+    </section>
+
+    <!-- ======================== ADD / EDIT FORM ======================== -->
+    <section id="view-form" class="view hidden">
+      <header class="topbar">
+        <button id="form-back" class="icon-btn" title="Back" aria-label="Back"></button>
+        <h2 id="form-title">Add account</h2>
+        <span class="spacer"></span>
+      </header>
+      <div class="scroll pad" id="form-scroll">
+        <div id="import-row" class="import-row">
+          <button id="btn-scan-tab" class="tile" type="button">
+            <span class="tile-icon" id="ic-scan"></span>
+            <b>Scan this page</b>
+            <small>Find a QR code on the current tab</small>
+          </button>
+          <button id="btn-scan-file" class="tile" type="button">
+            <span class="tile-icon" id="ic-upload"></span>
+            <b>Upload QR image</b>
+            <small>Opens in a tab. Or paste an image here</small>
+          </button>
+          <button id="btn-scan-camera" class="tile tile-wide" type="button">
+            <span class="tile-icon" id="ic-camera"></span>
+            <b>Scan with camera</b>
+            <small>Point your webcam at a QR code (opens in a new tab)</small>
+          </button>
+        </div>
+        <div id="import-divider" class="divider"><span>or enter details manually</span></div>
+
+        <form id="account-form" autocomplete="off" novalidate>
+          <label class="field">
+            <span>Service</span>
+            <input id="f-issuer" type="text" placeholder="e.g. GitHub" maxlength="60">
+          </label>
+          <label class="field">
+            <span>Account</span>
+            <input id="f-name" type="text" placeholder="e.g. you@example.com" maxlength="100">
+          </label>
+          <label class="field">
+            <span>Secret key</span>
+            <div class="input-wrap">
+              <input id="f-secret" type="password" placeholder="Paste key or otpauth:// link" spellcheck="false" autocapitalize="off">
+              <button id="btn-toggle-secret" class="input-btn" type="button" title="Show / hide" aria-label="Show or hide secret"></button>
+            </div>
+          </label>
+          <div id="form-error" class="error" role="alert"></div>
+          <div id="preview" class="preview hidden">
+            <span class="muted">Current code</span>
+            <b id="preview-code"></b>
+          </div>
+          <details class="advanced">
+            <summary>Advanced options</summary>
+            <div class="grid3">
+              <label class="field">
+                <span>Algorithm</span>
+                <select id="f-algorithm">
+                  <option>SHA1</option><option>SHA256</option><option>SHA512</option>
+                </select>
+              </label>
+              <label class="field">
+                <span>Digits</span>
+                <select id="f-digits"><option>6</option><option>7</option><option>8</option></select>
+              </label>
+              <label class="field">
+                <span>Period (s)</span>
+                <input id="f-period" type="number" min="5" max="300" value="30">
+              </label>
+            </div>
+          </details>
+          <button class="btn primary block" type="submit" id="form-submit">Save account</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- ============================ SETTINGS ============================ -->
+    <section id="view-settings" class="view hidden">
+      <header class="topbar">
+        <button id="settings-back" class="icon-btn" title="Back" aria-label="Back"></button>
+        <h2>Settings</h2>
+        <span class="spacer"></span>
+      </header>
+      <div class="scroll pad" id="settings-body"></div>
+      <input type="file" id="import-input" accept=".json,.txt,application/json,text/plain" hidden>
+    </section>
+  </div>
+
+  <div id="modal-root"></div>
+  <div id="toast" role="status" aria-live="polite"></div>
+
+  <script src="lib/jsQR.js"></script>
+  <script type="module" src="popup.js"></script>
+</body>
+</html>
