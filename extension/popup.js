@@ -5,7 +5,7 @@ import {
 import * as vault from './lib/vault.js';
 import { parseSites, originPatterns } from './lib/domains.js';
 import { autofillPatterns } from './lib/autofill.js';
-import { checkForUpdate } from './lib/update.js';
+import { checkForUpdate, downloadAndVerify } from './lib/update.js';
 import { getPolicy } from './lib/policy.js';
 import { RELEASES_URL } from './lib/config.js';
 
@@ -530,10 +530,34 @@ async function updateFlow() {
     const r = await checkForUpdate({ currentVersion: chrome.runtime.getManifest().version, channel: pol.updateChannel });
     out.textContent = '';
     if (!r.available) { out.textContent = `You're up to date (v${r.current}).`; return; }
-    out.append(h('p', {}, `Version ${r.latest} is available (you have ${r.current}).`),
-      h('a', { href: r.assetUrl || r.pageUrl || RELEASES_URL, target: '_blank', rel: 'noopener' }, r.assetUrl ? 'Download zip' : 'Open release page'),
-      h('p', {}, 'Unzip over your install folder, then click reload on chrome://extensions.'));
+    out.append(h('p', {}, `Version ${r.latest} is available (you have ${r.current}).`));
+    if (!r.assetUrl) {
+      out.append(h('a', { href: r.pageUrl || RELEASES_URL, target: '_blank', rel: 'noopener' }, 'Open release page'));
+      return;
+    }
+    const btn = h('button', { class: 'btn small primary', onclick: () => downloadFlow(r, btn, out) }, `Download v${r.latest}`);
+    out.append(h('div', { class: 'btn-row' }, btn));
   } catch (ex) { out.textContent = ex.message || 'Update check failed.'; }
+}
+
+async function downloadFlow(r, btn, out) {
+  btn.disabled = true;
+  const msg = h('p', {}, 'Downloading…');
+  out.append(msg);
+  try {
+    // Needed only if GitHub's download host is not CORS-enabled for the popup.
+    try { await chrome.permissions.request({ origins: ['https://github.com/*', 'https://*.githubusercontent.com/*'] }); } catch { /* try anyway */ }
+    const { blob, filename, verified } = await downloadAndVerify(r);
+    const url = URL.createObjectURL(blob);
+    const a = h('a', { href: url, download: filename });
+    document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+    msg.textContent = verified
+      ? `Saved ${filename} to your Downloads folder. Checksum verified ✔`
+      : `Saved ${filename}. Warning: GitHub published no checksum for this release, so it could not be verified.`;
+    out.append(h('p', {}, 'Now unzip it over your AuthVault folder (replace all files), then click Reload.'),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: () => chrome.runtime.reload() }, 'Reload extension')));
+  } catch (ex) { msg.textContent = ex.message || 'Download failed.'; btn.disabled = false; }
 }
 
 function minutes() { return state.settings.autoLockMin; }
