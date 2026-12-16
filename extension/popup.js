@@ -3,6 +3,11 @@ import {
   parseAnyUri, parseOtpauth, buildOtpauth,
 } from './lib/totp.js';
 import * as vault from './lib/vault.js';
+import { parseSites, originPatterns } from './lib/domains.js';
+import { autofillPatterns } from './lib/autofill.js';
+import { checkForUpdate } from './lib/update.js';
+import { getPolicy } from './lib/policy.js';
+import { RELEASES_URL } from './lib/config.js';
 
 /* ============================== helpers ============================== */
 
@@ -126,6 +131,7 @@ function applyTheme() {
 }
 
 async function persist() {
+  try { await chrome.storage.local.set({ avPatterns: autofillPatterns(state.accounts) }); } catch { /* ignore */ }
   await vault.save(state.accounts);
 }
 
@@ -260,6 +266,9 @@ function openForm(id = null) {
   $('#f-digits').value = String(a ? a.digits || 6 : 6);
   $('#f-period').value = String(a ? a.period || 30 : 30);
   $('.advanced').open = !!a && (a.algorithm !== 'SHA1' || a.digits !== 6 || a.period !== 30);
+  $('#f-autofill').checked = !!(a && a.autofill);
+  $('#f-sites').value = a && Array.isArray(a.sites) ? a.sites.join(', ') : '';
+  $('#sites-wrap').classList.toggle('hidden', !$('#f-autofill').checked);
   $('#form-error').textContent = '';
   showView('form');
   $('#form-scroll').scrollTop = 0;
@@ -326,6 +335,18 @@ async function submitForm(e) {
   } catch (ex) { return err(ex.message || 'Invalid secret key.'); }
 
   if (isDuplicate(f, state.editingId)) return err('This account already exists.');
+  f.autofill = false; f.sites = [];
+  if ($('#f-autofill').checked) {
+    const { sites, invalid } = parseSites($('#f-sites').value);
+    if (invalid.length) return err('Invalid site: ' + invalid.join(', '));
+    if (!sites.length) return err('Enter at least one site (e.g. github.com) for auto-fill.');
+    const pol = await getPolicy();
+    if (pol.autofillMode !== 'enabled') return err('Auto-fill is turned off by policy.');
+    let ok = false;
+    try { ok = await chrome.permissions.request({ origins: originPatterns(sites) }); } catch { ok = false; }
+    if (!ok) return err('Permission for those sites was not granted, so auto-fill was not enabled.');
+    f.autofill = true; f.sites = sites;
+  }
   if (state.editingId) {
     const a = byId(state.editingId);
     Object.assign(a, f);
@@ -486,6 +507,12 @@ function renderSettings() {
         h('button', { class: 'btn small', onclick: () => $('#import-input').click(), html: ICON.upload + '<span>Import</span>' }))),
 
     h('div', { class: 'section' },
+      h('h3', {}, 'Updates'),
+      h('p', { class: 'desc' }, 'Version ' + chrome.runtime.getManifest().version + '. Checks GitHub only when you click the button.'),
+      h('div', { class: 'btn-row' }, h('button', { class: 'btn small', onclick: updateFlow }, 'Check for updates')),
+      h('div', { id: 'update-result', class: 'desc' })),
+
+    h('div', { class: 'section' },
       h('h3', {}, 'Privacy'),
       h('p', { class: 'desc' }, 'AuthVault works fully offline. Your secrets never leave this browser and are never sent to any server.')),
 
@@ -493,6 +520,20 @@ function renderSettings() {
       h('h3', {}, 'Danger zone'),
       h('button', { class: 'btn small danger block', onclick: eraseFlow }, 'Erase all data'))
   );
+}
+
+async function updateFlow() {
+  const out = $('#update-result');
+  out.textContent = 'Checking…';
+  try {
+    const pol = await getPolicy();
+    const r = await checkForUpdate({ currentVersion: chrome.runtime.getManifest().version, channel: pol.updateChannel });
+    out.textContent = '';
+    if (!r.available) { out.textContent = `You're up to date (v${r.current}).`; return; }
+    out.append(h('p', {}, `Version ${r.latest} is available (you have ${r.current}).`),
+      h('a', { href: r.assetUrl || r.pageUrl || RELEASES_URL, target: '_blank', rel: 'noopener' }, r.assetUrl ? 'Download zip' : 'Open release page'),
+      h('p', {}, 'Unzip over your install folder, then click reload on chrome://extensions.'));
+  } catch (ex) { out.textContent = ex.message || 'Update check failed.'; }
 }
 
 function minutes() { return state.settings.autoLockMin; }
@@ -632,6 +673,7 @@ function showList() {
 /* ============================== init ============================== */
 
 function bind() {
+  $('#f-autofill').addEventListener('change', (e) => $('#sites-wrap').classList.toggle('hidden', !e.target.checked));
   $('#btn-settings').innerHTML = ICON.settings;
   $('#btn-lock').innerHTML = ICON.lock;
   $('#search-icon').innerHTML = ICON.search;

@@ -261,3 +261,7 @@ input:focus, select:focus { border-color: var(--primary); box-shadow: 0 0 0 3px 
 .update-result code { font-size: 11px; word-break: break-all; }
 .update-result ol { margin: 8px 0 0; padding-left: 18px; color: var(--muted); font-size: 12.5px; }
 .update-result .ok { color: var(--ok); font-weight: 600; }
+
+.field.check { flex-direction: row; align-items: center; gap: 8px; }
+.field.check input { width: auto; }
+#update-result a { color: var(--accent, #4f7cff); }

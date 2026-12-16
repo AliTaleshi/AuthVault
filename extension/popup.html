@@ -115,6 +115,12 @@
               </label>
             </div>
           </details>
+          <label class="field check"><input id="f-autofill" type="checkbox"> <span>Auto-fill codes on specific sites</span></label>
+          <label class="field hidden" id="sites-wrap">
+            <span>Sites (comma separated)</span>
+            <input id="f-sites" type="text" placeholder="e.g. github.com, gist.github.com" spellcheck="false">
+            <small class="muted">Chrome will ask permission for these sites. HTTPS only.</small>
+          </label>
           <button class="btn primary block" type="submit" id="form-submit">Save account</button>
         </form>
       </div>
