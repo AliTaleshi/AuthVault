@@ -38,10 +38,10 @@ const ASSET_PREFIX = `${REPO_URL}/releases/download/`;
 
 function summarize(rel, currentVersion) {
   const latest = String(rel.tag_name || '').replace(/^v/, '');
-  const asset = (rel.assets || []).find((a) => /^authvault-v?[\d.]+.*\.zip$/i.test(a.name || ''));
+  const asset = (rel.assets || []).find(a => a.name === 'authvault-v' + latest + '.zip');
   // Never trust URLs from the network blindly: only ever offer links that stay inside this repository.
   const pageUrl = typeof rel.html_url === 'string' && rel.html_url.startsWith(PAGE_PREFIX) ? rel.html_url : `${REPO_URL}/releases`;
-  const assetUrl = asset && typeof asset.browser_download_url === 'string' && asset.browser_download_url.startsWith(ASSET_PREFIX)
+  const assetUrl = asset && typeof asset.browser_download_url === 'string' && asset.browser_download_url === ASSET_PREFIX + rel.tag_name + '/' + asset.name
     ? asset.browser_download_url : '';
   const digest = asset && /^sha256:[0-9a-f]{64}$/i.test(asset.digest || '') ? asset.digest.slice(7).toLowerCase() : '';
   return {
@@ -79,4 +79,24 @@ export async function checkForUpdate({ currentVersion, channel = 'stable', fetch
   }
   if (!rel || !parseVersion(rel.tag_name)) throw new Error('GitHub returned an unexpected response.');
   return summarize(rel, currentVersion);
+}
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/**
+ * Downloads the release zip and checks its SHA-256 against the hash GitHub published.
+ * Returns { blob, filename, verified }. Throws if the hash is known and does not match.
+ * `verified:false` means GitHub published no hash for this asset (caller should warn).
+ */
+export async function downloadAndVerify(info, { fetchImpl = globalThis.fetch } = {}) {
+  if (!info || !info.assetUrl || !info.assetUrl.startsWith(ASSET_PREFIX)) throw new Error('This release has no downloadable zip.');
+  let res;
+  try { res = await fetchImpl(info.assetUrl, { cache: 'no-store' }); }
+  catch { throw new Error('Download failed. Check your connection and try again.'); }
+  if (!res.ok) throw new Error(`Download failed (HTTP ${res.status}).`);
+  const buf = await res.arrayBuffer();
+  if (!buf.byteLength) throw new Error('Download failed: empty file.');
+  const digest = hex(await crypto.subtle.digest('SHA-256', buf));
+  if (info.digest && digest !== info.digest) throw new Error('Download failed verification: the file does not match the hash GitHub published. It was discarded.');
+  return { blob: new Blob([buf], { type: 'application/zip' }), filename: info.assetUrl.split('/').pop(), verified: !!info.digest };
 }

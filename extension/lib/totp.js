@@ -41,17 +41,10 @@ export function base32Encode(bytes) {
   return out;
 }
 
-const keyCache = new Map();
 async function hmacKey(secret, algorithm) {
-  const id = algorithm + ':' + secret;
-  let k = keyCache.get(id);
-  if (!k) {
-    const raw = base32Decode(secret);
-    if (!raw.length) throw new Error('Secret key is empty.');
-    k = crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: HASHES[algorithm] || 'SHA-1' }, false, ['sign']);
-    keyCache.set(id, k);
-  }
-  return k;
+  const raw = base32Decode(secret);
+  if (!raw.length) throw new Error('Secret key is empty.');
+  return crypto.subtle.importKey('raw', raw, { name: 'HMAC', hash: HASHES[algorithm] || 'SHA-1' }, false, ['sign']);
 }
 
 export async function generateTOTP(acc, nowMs = Date.now()) {
@@ -105,11 +98,13 @@ export function parseOtpauth(uri) {
   }
   const secret = normalizeSecret(params.get('secret'));
   if (!secret) throw new Error('The link has no secret key.');
-  base32Decode(secret); // validates
-  let algorithm = (params.get('algorithm') || 'SHA1').toUpperCase().replace('-', '');
-  if (!HASHES[algorithm]) algorithm = 'SHA1';
+  const algorithm = (params.get('algorithm') || 'SHA1').toUpperCase().replace('-', '');
+  if (!HASHES[algorithm]) throw new Error('Unsupported algorithm.');
+  if (params.has('digits') && ![6, 7, 8].includes(+params.get('digits'))) throw new Error('Unsupported digit count.');
+  if (!base32Decode(secret).length) throw new Error('Invalid secret key.');
   const digits = [6, 7, 8].includes(+params.get('digits')) ? +params.get('digits') : 6;
-  const period = Math.min(Math.max(parseInt(params.get('period'), 10) || 30, 5), 300);
+  const period = Number(params.get('period') ?? 30);
+  if (!Number.isInteger(period) || period < 5 || period > 300) throw new Error('Invalid period.');
   return { issuer: issuer.trim(), name: name.trim(), secret, algorithm, digits, period };
 }
 
@@ -129,7 +124,7 @@ function readVarint(buf, pos) {
   let r = 0, shift = 0;
   for (;;) {
     const b = buf[pos++];
-    if (b === undefined) throw new Error('Corrupt migration data.');
+    if (b === undefined || shift > 49) throw new Error('Corrupt migration data.');
     r += (b & 0x7f) * 2 ** shift;
     shift += 7;
     if (!(b & 0x80)) break;
@@ -143,17 +138,20 @@ function parseFields(buf) {
   while (pos < buf.length) {
     let tag;
     [tag, pos] = readVarint(buf, pos);
+    if (!Number.isSafeInteger(tag) || tag < 8) throw new Error('Corrupt migration data.');
     const field = Math.floor(tag / 8), wire = tag & 7;
     if (wire === 0) {
       let v; [v, pos] = readVarint(buf, pos);
       fields.push({ field, v });
     } else if (wire === 2) {
       let len; [len, pos] = readVarint(buf, pos);
+      if (!Number.isSafeInteger(len) || len > buf.length - pos) throw new Error('Corrupt migration data.');
       fields.push({ field, bytes: buf.subarray(pos, pos + len) });
       pos += len;
     } else if (wire === 1) pos += 8;
     else if (wire === 5) pos += 4;
     else throw new Error('Corrupt migration data.');
+    if (pos > buf.length) throw new Error('Truncated migration data.');
   }
   return fields;
 }
@@ -171,7 +169,9 @@ export function parseMigration(uri) {
     if (f.field !== 1 || !f.bytes) continue;
     const p = Object.fromEntries(parseFields(f.bytes).map((x) => [x.field, x]));
     if (p[6] && p[6].v === 1) continue; // HOTP not supported
-    if (!p[1] || !p[1].bytes) continue;
+    if (!p[1]?.bytes?.length || (p[2] && !p[2].bytes) || (p[3] && !p[3].bytes)) throw new Error('Invalid migration account.');
+    if ((p[4] && ![0,1,2,3].includes(p[4].v)) || (p[5] && ![0,1,2].includes(p[5].v)) ||
+        (p[6] && ![0,2].includes(p[6].v))) throw new Error('Unsupported migration settings.');
     let name = p[2] ? td.decode(p[2].bytes) : '';
     let issuer = p[3] ? td.decode(p[3].bytes) : '';
     const ci = name.indexOf(':');

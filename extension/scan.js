@@ -1,18 +1,23 @@
 'use strict';
 // Camera QR scanner. Runs in a normal tab because Chrome closes the toolbar popup
 // when it asks for camera permission. The result is handed to the popup via session storage.
+const api = globalThis.browser ?? globalThis.chrome;
 const $ = (s) => document.querySelector(s);
 const video = $('#video');
 const statusEl = $('#status');
 const canvas = document.createElement('canvas');
 const ctx = canvas.getContext('2d', { willReadFrequently: true });
-let stream = null, raf = 0, done = false;
+let generation = 0, retryTimer, stream = null, raf = 0, done = false;
 
 const isOtp = (t) => /^otpauth(-migration)?:\/\//i.test(t.trim());
 
 function setStatus(text, cls = '') { statusEl.textContent = text; statusEl.className = 'status ' + cls; }
 
 function stop() {
+  generation++;
+  done = true;
+  clearTimeout(retryTimer);
+  video.srcObject = null;
   cancelAnimationFrame(raf);
   if (stream) stream.getTracks().forEach((t) => t.stop());
   stream = null;
@@ -20,16 +25,20 @@ function stop() {
 
 async function start(deviceId) {
   stop();
+  const id = generation;
   done = false;
   $('#btn-retry').classList.add('hidden');
   $('.viewfinder').classList.remove('found');
   setStatus('Starting camera…');
   try {
-    stream = await navigator.mediaDevices.getUserMedia({
+    const next = await navigator.mediaDevices.getUserMedia({
       video: deviceId ? { deviceId: { exact: deviceId } } : { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } },
       audio: false,
     });
+    if (id !== generation) return next.getTracks().forEach(track => track.stop());
+    stream = next;
   } catch (ex) {
+    if (id !== generation) return;
     const denied = ex && (ex.name === 'NotAllowedError' || ex.name === 'SecurityError');
     const none = ex && (ex.name === 'NotFoundError' || ex.name === 'OverconstrainedError');
     setStatus(denied ? 'Camera access was blocked. Allow it from the camera icon in the address bar, then try again.'
@@ -39,8 +48,10 @@ async function start(deviceId) {
   }
   video.srcObject = stream;
   await video.play().catch(() => {});
+  if (id !== generation) return;
   setStatus('Point the camera at a QR code…');
-  await fillCameraList();
+  await fillCameraList().catch(() => {});
+  if (id !== generation) return;
   raf = requestAnimationFrame(tick);
 }
 
@@ -78,7 +89,7 @@ async function found(text) {
   if (!isOtp(text)) {
     // some other QR code – keep looking
     setStatus('That QR code is not a 2FA code. Keep looking…', 'err');
-    setTimeout(() => { if (!done) raf = requestAnimationFrame(tick); }, 600);
+    retryTimer = setTimeout(() => { if (!done) raf = requestAnimationFrame(tick); }, 600);
     return;
   }
   await handoff(text);
@@ -88,10 +99,11 @@ async function handoff(text) {
   done = true;
   $('.viewfinder').classList.add('found');
   stop();
-  await chrome.storage.session.set({ avPendingScan: { text: text.trim(), ts: Date.now() } });
+  await api.storage.session.set({ avPendingScan: { text: text.trim(), ts: Date.now() } });
+  await api.alarms.create('authvault-scan', { delayInMinutes: 10 });
   setStatus('QR code read ✓ Opening AuthVault…', 'ok');
   try {
-    await chrome.action.openPopup();
+    await api.action.openPopup();
     setTimeout(() => window.close(), 400);
   } catch {
     setStatus('QR code read ✓ Click the AuthVault icon in the toolbar to finish adding it.', 'ok');
@@ -103,7 +115,7 @@ function decodeImage(img) {
   const w = img.naturalWidth || img.width, h = img.naturalHeight || img.height;
   for (const scale of [1, 0.5, 0.25, 2]) {
     const cw = Math.round(w * scale), ch = Math.round(h * scale);
-    if (cw < 60 || ch < 60 || cw > 4000) continue;
+    if (cw < 60 || ch < 60 || cw > 4000 || ch > 4000) continue;
     canvas.width = cw; canvas.height = ch;
     ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cw, ch); // transparent PNGs
     ctx.drawImage(img, 0, 0, cw, ch);

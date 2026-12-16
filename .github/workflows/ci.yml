@@ -1,0 +1,27 @@
+name: Extension checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm test
+      - run: npm run build
+      - run: cd dist && sha256sum --check SHA256SUMS
+      - run: npx playwright install --with-deps chromium --no-shell
+      - run: npm run test:browser
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AuthVault
+          path: dist/
+          if-no-files-found: error

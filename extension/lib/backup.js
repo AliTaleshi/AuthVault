@@ -28,6 +28,7 @@ export async function encryptBackup(payload, password, iterations = ITERATIONS) 
 
 export async function decryptBackup(file, password) {
   if (!isEncryptedBackup(file)) throw new Error('This is not an encrypted AuthVault backup.');
+  if (file.version !== 2 || file.kdf !== 'PBKDF2-SHA256') throw new Error('Unsupported backup format.');
   const iterations = Number(file.iterations);
   if (!Number.isInteger(iterations) || iterations < 1000 || iterations > 5_000_000) throw new Error('Unsupported backup file.');
   try {

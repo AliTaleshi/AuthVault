@@ -1,3 +1,8 @@
+const chrome = globalThis.browser ?? globalThis.chrome;
+import { getPolicy } from './policy.js';
+import { autofillPatterns } from './autofill.js';
+export const LOCK_ALARM = 'authvault-lock';
+
 // Storage layer. Accounts live in chrome.storage.local.
 // Optionally encrypted with a master password (PBKDF2-SHA256 -> AES-256-GCM).
 // While unlocked, the derived key is kept ONLY in chrome.storage.session
@@ -22,42 +27,52 @@ const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 export const DEFAULT_SETTINGS = { theme: 'auto', autoLockMin: 5 };
 
-export async function getSettings() {
+async function getSettingsInternal() {
   const r = await chrome.storage.local.get(SETTINGS);
   return { ...DEFAULT_SETTINGS, ...(r[SETTINGS] || {}) };
 }
 
-export async function saveSettings(s) {
+async function saveSettingsInternal(s) {
   await chrome.storage.local.set({ [SETTINGS]: s });
-  // keep a live session in sync with the new timeout
-  const r = await chrome.storage.session.get(SESSION);
-  if (r[SESSION]) await storeSession(r[SESSION].jwk, s.autoLockMin);
+  await syncTimeoutInternal();
 }
 
-/** Re-times a live session (used when an administrator forces an auto-lock timeout). */
-export async function applySessionMinutes(minutes) {
-  const r = await chrome.storage.session.get(SESSION);
-  if (r[SESSION] && r[SESSION].minutes !== minutes) await storeSession(r[SESSION].jwk, minutes);
-}
-
-/* -------------------------------- session -------------------------------- */
-
-async function storeSession(jwk, minutes) {
-  await chrome.storage.session.set({
-    [SESSION]: { jwk, minutes, expires: minutes > 0 ? Date.now() + minutes * 60000 : 0 },
-  });
-}
-
-async function sessionKey({ touch = false } = {}) {
-  const r = await chrome.storage.session.get(SESSION);
-  const s = r[SESSION];
-  if (!s) return null;
-  if (s.expires && Date.now() > s.expires) {
-    await chrome.storage.session.remove(SESSION);
+async function activeSession() {
+  const { session } = await chrome.storage.session.get(SESSION);
+  if (!session) return null;
+  if (session.expires && Date.now() >= session.expires) {
+    await lockInternal();
     return null;
   }
-  if (touch && s.minutes > 0) await storeSession(s.jwk, s.minutes);
-  return crypto.subtle.importKey('jwk', s.jwk, 'AES-GCM', true, ['encrypt', 'decrypt']);
+  return session;
+}
+
+async function syncTimeoutInternal() {
+  const settings = await getSettingsInternal();
+  const minutes = (await getPolicy()).autoLockMinutes ?? settings.autoLockMin;
+  const s = await activeSession();
+  if (!s || s.minutes === minutes) return;
+  const last = s.lastActivity ?? (s.expires ? s.expires - s.minutes * 60000 : 0);
+  if (minutes && (!last || last + minutes * 60000 <= Date.now())) return lockInternal();
+  await storeSession(s.jwk, minutes, last);
+}
+
+async function storeSession(jwk, minutes, lastActivity = Date.now()) {
+  const expires = minutes > 0 ? lastActivity + minutes * 60000 : 0;
+  await chrome.storage.session.set({ session: { jwk, minutes, expires, lastActivity } });
+  if (expires) await chrome.alarms?.create(LOCK_ALARM, { when: expires });
+  else await chrome.alarms?.clear(LOCK_ALARM);
+}
+
+async function sessionActiveInternal(touch = false) {
+  const s = await activeSession();
+  if (s && touch) await storeSession(s.jwk, s.minutes);
+  return !!s;
+}
+
+async function sessionKey() {
+  const s = await activeSession();
+  return s && crypto.subtle.importKey('jwk', s.jwk, 'AES-GCM', false, ['encrypt', 'decrypt']);
 }
 
 /* --------------------------------- crypto -------------------------------- */
@@ -95,13 +110,13 @@ async function readVault() {
 /* ---------------------------------- API ---------------------------------- */
 
 /** -> { encrypted, unlocked } */
-export async function getInfo() {
+async function getInfoInternal() {
   const v = await readVault();
   if (!v || !v.encrypted) return { encrypted: false, unlocked: true };
-  return { encrypted: true, unlocked: !!(await sessionKey({ touch: true })) };
+  return { encrypted: true, unlocked: !!(await sessionKey()) };
 }
 
-export async function load() {
+async function loadInternal() {
   const v = await readVault();
   if (!v) return [];
   if (!v.encrypted) return v.accounts || [];
@@ -110,28 +125,32 @@ export async function load() {
   return decryptAccounts(v, key);
 }
 
-export async function save(accounts) {
+async function saveInternal(accounts) {
   const v = await readVault();
+  const policy = await getPolicy();
+  if (policy.requireMasterPassword && !v?.encrypted) throw new Error('Set a master password in Settings first.');
+  const avPatterns = autofillPatterns(accounts);
   if (v && v.encrypted) {
-    const key = await sessionKey({ touch: true });
+    const key = await sessionKey();
     if (!key) throw new Error('Vault is locked.');
-    await chrome.storage.local.set({ [VAULT]: { ...v, ...(await encryptAccounts(accounts, key)) } });
+    await chrome.storage.local.set({ avPatterns, [VAULT]: { ...v, ...(await encryptAccounts(accounts, key)) } });
   } else {
-    await chrome.storage.local.set({ [VAULT]: { v: 1, encrypted: false, accounts } });
+    await chrome.storage.local.set({ avPatterns, [VAULT]: { v: 1, encrypted: false, accounts } });
   }
 }
 
-export async function unlock(password, minutes) {
+async function unlockInternal(password, minutes) {
   const v = await readVault();
-  if (!v || !v.encrypted) return load();
+  if (!v || !v.encrypted) return loadInternal();
   const key = await deriveKey(password, fromB64(v.salt), v.iterations);
   const accounts = await decryptAccounts(v, key);
-  await storeSession(await crypto.subtle.exportKey('jwk', key), minutes);
+  await storeSession(await crypto.subtle.exportKey('jwk', key), (await getPolicy()).autoLockMinutes ?? minutes);
   return accounts;
 }
 
-export async function lock() {
+async function lockInternal() {
   await chrome.storage.session.remove(SESSION);
+  await chrome.alarms?.clear(LOCK_ALARM);
 }
 
 async function verifyPassword(password) {
@@ -141,8 +160,8 @@ async function verifyPassword(password) {
   return decryptAccounts(v, key); // throws "Incorrect password."
 }
 
-export async function setPassword(password, minutes) {
-  const accounts = await load();
+async function setPasswordInternal(password, minutes) {
+  const accounts = await loadInternal();
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const key = await deriveKey(password, salt, ITERATIONS);
   await chrome.storage.local.set({
@@ -151,21 +170,47 @@ export async function setPassword(password, minutes) {
       salt: toB64(salt), ...(await encryptAccounts(accounts, key)),
     },
   });
-  await storeSession(await crypto.subtle.exportKey('jwk', key), minutes);
+  await storeSession(await crypto.subtle.exportKey('jwk', key), (await getPolicy()).autoLockMinutes ?? minutes);
 }
 
-export async function changePassword(oldPassword, newPassword, minutes) {
+async function changePasswordInternal(oldPassword, newPassword, minutes) {
   await verifyPassword(oldPassword);
-  await setPassword(newPassword, minutes);
+  await setPasswordInternal(newPassword, minutes);
 }
 
-export async function removePassword(password) {
+async function removePasswordInternal(password) {
+  if ((await getPolicy()).requireMasterPassword) throw new Error('Your administrator requires encryption.');
   const accounts = await verifyPassword(password);
   await chrome.storage.local.set({ [VAULT]: { v: 1, encrypted: false, accounts } });
-  await lock();
+  await lockInternal();
 }
 
-export async function wipeEverything() {
-  await chrome.storage.local.remove(VAULT);
-  await lock();
+async function wipeEverythingInternal() {
+  await chrome.storage.session.clear();
+  await chrome.storage.local.clear();
+  await chrome.alarms?.clearAll();
+  const origins = (await chrome.permissions?.getAll())?.origins || [];
+  if (origins.length) await chrome.permissions.remove({ origins });
+  const scripts = await chrome.scripting?.getRegisteredContentScripts();
+  if (scripts?.length) await chrome.scripting.unregisterContentScripts();
 }
+
+// A session refresh must never finish after a lock, reset or password change.
+// Share this queue across the popup, other extension views and the worker.
+function serialized(operation) {
+  return (...args) => navigator.locks.request('authvault-storage', () => operation(...args));
+}
+
+export const getSettings = serialized(getSettingsInternal);
+export const saveSettings = serialized(saveSettingsInternal);
+export const syncTimeout = serialized(syncTimeoutInternal);
+export const sessionActive = serialized(sessionActiveInternal);
+export const getInfo = serialized(getInfoInternal);
+export const load = serialized(loadInternal);
+export const save = serialized(saveInternal);
+export const unlock = serialized(unlockInternal);
+export const lock = serialized(lockInternal);
+export const setPassword = serialized(setPasswordInternal);
+export const changePassword = serialized(changePasswordInternal);
+export const removePassword = serialized(removePasswordInternal);
+export const wipeEverything = serialized(wipeEverythingInternal);

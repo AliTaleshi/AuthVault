@@ -10,16 +10,15 @@ const html = readFileSync(new URL('../extension/popup.html', import.meta.url), '
 
 test('popup exposes auto-fill and update controls', () => {
   for (const id of ['f-autofill', 'f-sites', 'sites-wrap']) assert.ok(html.includes(`id="${id}"`), id);
-  assert.match(js, /checkForUpdate/);
+  assert.match(js, /updateFlow/);
   assert.match(js, /Check for updates/);
   assert.match(js, /permissions\.request/);
-  assert.match(js, /avPatterns/);
 });
 
 test('sites become https match patterns only for auto-fill accounts', () => {
   const { sites } = parseSites('github.com, https://x.com/login');
   const pats = autofillPatterns([{ autofill: true, sites }, { autofill: false, sites: ['evil.com'] }]);
-  assert.deepEqual(pats.sort(), ['https://*.github.com/*', 'https://*.x.com/*']);
+  assert.deepEqual(pats.sort(), ['https://github.com/*', 'https://x.com/*']);
 });
 
 test('downloadAndVerify accepts matching hash and rejects tampered files', async () => {

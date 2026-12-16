@@ -1,7 +1,7 @@
 // Finds the one-time-code field on a page and fills it. Runs in the extension's isolated world.
 // It never sees the secret key: it only ever receives the 6-8 digit code.
 (() => {
-  const OTP_HINT = /(otp|totp|2fa|mfa|two[-_ ]?factor|verif|authenticator|one[-_ ]?time|security[-_ ]?code|auth[-_ ]?code|passcode|token|sms[-_ ]?code|login[-_ ]?code)/i;
+  const OTP_HINT = /(otp|totp|2fa|mfa|two[-_ ]?factor|verif|authenticator|one[-_ ]?time|security[-_ ]?code|auth[-_ ]?code|passcode|sms[-_ ]?code|login[-_ ]?code)/i;
   const NOT_OTP = /(search|e-?mail|user|phone|mobile|zip|postal|captcha|coupon|promo|card|cvv|cvc|address|first|last|company)/i;
   const TEXT_TYPES = new Set(['', 'text', 'tel', 'number', 'search']);
 
@@ -13,11 +13,11 @@
       for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
         if (n.hidden) return false;
         const s = getComputedStyle(n);
-        if (s.display === 'none' || s.visibility === 'hidden') return false;
+        if (s.display === 'none' || s.visibility === 'hidden' || s.opacity === '0') return false;
       }
       if (api.layoutCheck) {
         const r = el.getBoundingClientRect();
-        if (r.width === 0 && r.height === 0) return false;
+        if (r.width < 5 || r.height < 5 || r.bottom <= 0 || r.right <= 0 || r.top >= innerHeight || r.left >= innerWidth) return false;
       }
       return true;
     },
@@ -30,17 +30,11 @@
     score(el) {
       const type = (el.getAttribute('type') || '').toLowerCase();
       const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
-      if (ac.includes('one-time-code')) return 100;
+      if (ac.split(/\s+/).includes('one-time-code') && (TEXT_TYPES.has(type) || type === 'password')) return 100;
       if (!TEXT_TYPES.has(type)) return 0;
       const text = api.describe(el);
       if (NOT_OTP.test(text) && !/(otp|2fa|mfa|verif|authenticator)/i.test(text)) return 0;
-      let s = 0;
-      if (OTP_HINT.test(text)) s += 50;
-      const max = Number(el.getAttribute('maxlength')) || 0;
-      if (max >= 6 && max <= 8) s += 15;
-      if (/numeric|decimal/i.test(el.getAttribute('inputmode') || '')) s += 10;
-      if (/\\?d\{6/.test(el.getAttribute('pattern') || '') || /\[0-9\]\{6/.test(el.getAttribute('pattern') || '')) s += 15;
-      return s;
+      return OTP_HINT.test(text) ? 50 : 0;
     },
 
     /** -> { type: 'single', el } | { type: 'split', els } | null */
@@ -53,7 +47,7 @@
         if (s > bestScore) { best = el; bestScore = s; }
       }
       if (best && bestScore >= 50) return { type: 'single', el: best };
-      // One box per digit: a run of 4-8 inputs with maxlength=1 inside the same container.
+      // One box per digit: a run of 6-8 inputs with maxlength=1 inside the same container.
       const boxes = inputs.filter((el) => Number(el.getAttribute('maxlength')) === 1 && (TEXT_TYPES.has((el.getAttribute('type') || '').toLowerCase()) || el.type === 'password'));
       const groups = new Map();
       for (const el of boxes) {
@@ -61,8 +55,9 @@
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(el);
       }
-      for (const els of groups.values()) if (els.length >= 4 && els.length <= 8) return { type: 'split', els };
-      if (best && bestScore >= 30) return { type: 'single', el: best };
+      for (const els of groups.values()) {
+        if (els.length >= 6 && els.length <= 8 && els.some(el => api.score(el) >= 50)) return { type: 'split', els };
+      }
       return null;
     },
 
@@ -76,7 +71,11 @@
 
     /** Fills a plan with the code. Returns the number of boxes filled. */
     fillPlan(plan, code) {
-      if (!plan) return 0;
+      if (!plan || !api.isEmpty(plan)) return 0;
+      const fields = plan.type === 'single' ? [plan.el] : plan.els;
+      if (!fields.every(el => el.isConnected && api.isVisible(el))) return 0;
+      if (plan.type === 'split' && fields.length !== code.length) return 0;
+      if (plan.type === 'single' && plan.el.maxLength > 0 && plan.el.maxLength < code.length) return 0;
       if (plan.type === 'single') {
         plan.el.focus();
         api.setValue(plan.el, code);

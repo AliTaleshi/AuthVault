@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 const mk = () => { const d = {}; return {
   get: async (k) => (typeof k === 'string' ? (k in d ? { [k]: structuredClone(d[k]) } : {}) : {}),
   set: async (o) => { for (const [k, v] of Object.entries(o)) d[k] = structuredClone(v); },
+  clear: async () => { for (const k in d) delete d[k]; },
   remove: async (k) => { delete d[k]; }, _d: d }; };
 globalThis.chrome = { storage: { local: mk(), session: mk() } };
 const v = await import('../extension/lib/vault.js');
@@ -41,3 +42,22 @@ assert.deepEqual(await v.load(), accts);
 await v.wipeEverything();
 assert.deepEqual(await v.load(), []);
 console.log('All vault tests passed ✔');
+
+const policy = { requireMasterPassword: true, autoLockMinutes: 1 };
+chrome.storage.managed = { get: async () => policy };
+await assert.rejects(v.save(accts), /master password/);
+await v.setPassword('test password', 0);
+await v.save(accts);
+assert.equal(chrome.storage.session._d.session.minutes, 1);
+await assert.rejects(v.removePassword('test password'), /administrator/);
+chrome.storage.session._d.session.expires = Date.now() - 5;
+await v.saveSettings({theme:'dark',autoLockMin:0});
+assert.equal(await v.sessionActive(true), false);
+await v.unlock('test password', 0);
+await Promise.all([v.sessionActive(true), v.lock()]);
+assert.equal(await v.sessionActive(), false);
+await v.unlock('test password', 5);
+await chrome.storage.session.set({avPendingScan:{text:'dummy'}});
+await Promise.all([v.sessionActive(true), v.wipeEverything()]);
+assert.deepEqual(chrome.storage.session._d, {});
+assert.deepEqual(chrome.storage.local._d, {});

@@ -1,3 +1,4 @@
+const chrome = globalThis.browser ?? globalThis.chrome;
 // Enterprise policy, read from chrome.storage.managed (set by an administrator through
 // Chrome policy / MDM / Group Policy). On an unmanaged browser every value is the default.
 // Schema: managed_schema.json. Documentation: docs/ENTERPRISE.md
