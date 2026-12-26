@@ -101,14 +101,22 @@ async function handoff(text) {
   stop();
   await api.storage.session.set({ avPendingScan: { text: text.trim(), ts: Date.now() } });
   await api.alarms.create('authvault-scan', { delayInMinutes: 10 });
-  setStatus('QR code read ✓ Opening AuthVault…', 'ok');
+  setStatus('QR code read. Opening AuthVault…', 'ok');
   try {
     await api.action.openPopup();
-    setTimeout(() => window.close(), 400);
+    // Leave this tab open: closing it can close the popup before the account is saved.
+    setStatus('QR code read, not saved yet. Click Add account in the AuthVault popup to save it. If the popup closes, click the AuthVault icon in the toolbar.', 'ok');
   } catch {
-    setStatus('QR code read ✓ Click the AuthVault icon in the toolbar to finish adding it.', 'ok');
+    setStatus('QR code read, not saved yet. Click the AuthVault icon in the toolbar, then click Add account to save it.', 'ok');
   }
 }
+
+// The popup removes the scan once it is saved or cancelled; the expiry alarm does so after 10 minutes.
+api.storage.onChanged.addListener((changes, area) => {
+  if (area === 'session' && done && changes.avPendingScan && !changes.avPendingScan.newValue) {
+    setStatus('This scan was saved, cancelled or has expired. You can close this tab.');
+  }
+});
 
 /* ---- image upload / paste / drop ---- */
 function decodeImage(img) {

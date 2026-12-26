@@ -1,6 +1,6 @@
 {
   "name": "authvault",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "AuthVault \u2013 private, offline 2FA (TOTP) authenticator for Chrome",
   "private": true,
   "type": "module",

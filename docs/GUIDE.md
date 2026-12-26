@@ -54,6 +54,8 @@ Click **Add account** in the main list and choose a method.
 - **Scan the current tab:** open the page that shows the QR code, then click *Scan this page*.
 - **Upload a QR image:** choose a screenshot or saved image.
 - **Camera:** point your camera at the QR code.
+
+  After an upload or camera scan, click **Add account** in the popup to save it. If the popup closes first, click the AuthVault icon within 10 minutes to continue.
 - **Paste an `otpauth://` link** or **type the secret key** by hand, and fill in the issuer (e.g. GitHub) and account name.
 
 A live code preview appears while you type, so you can check it before saving. Under *Advanced* you can change the algorithm (SHA1/SHA256/SHA512), the number of digits and the period. The defaults suit almost every site.
