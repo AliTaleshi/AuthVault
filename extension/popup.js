@@ -26,6 +26,7 @@ const state = {
   query: '',
   view: 'list',
   editingId: null,
+  pendingScan: null, // ts of the scan-tab result shown in the form
   codes: new Map(), // id -> { counter, code }
 };
 
@@ -301,6 +302,7 @@ async function submitForm(e) {
     const next = id ? state.accounts.map(a => a.id === id ? { ...a, ...f } : a)
       : [...state.accounts, { id: crypto.randomUUID(), ...f, pinned: false, createdAt: Date.now() }];
     if (!await checkSession() || state.view !== 'form' || !await persist(next)) return;
+    await discardPendingScan();
     showList();
     toast(id ? 'Changes saved' : 'Account added');
   } catch (ex) { err(ex.message || 'Could not save this account.'); }
@@ -348,18 +350,20 @@ async function handleQrSource(getSrc) {
   }
 }
 
+/** Returns true once the scan is dealt with (imported or declined), false while it still has to be saved. */
 async function handleScannedText(text) {
-  if (!await checkSession() || state.view !== 'form') return;
+  if (!await checkSession() || state.view !== 'form') return false;
   const accounts = parseAnyUri(text);
   if (accounts.length === 1) {
     fillForm(accounts[0]);
-    toast('QR code read — review and save');
-    return;
+    toast('QR code read. Click Add account to save it.');
+    return false;
   }
-  if (!await dialog({ title: 'Import accounts?', message: 'Add ' + accounts.length + ' accounts from this QR code? Duplicates will be skipped.', okLabel: 'Import' })) return;
+  if (!await dialog({ title: 'Import accounts?', message: 'Add ' + accounts.length + ' accounts from this QR code? Duplicates will be skipped.', okLabel: 'Import' })) return state.view !== 'lock'; // locking also closes the dialog
   const added = await addMany(accounts);
   showList();
   toast(`Imported ${added} account${added === 1 ? '' : 's'}`);
+  return true;
 }
 
 async function addMany(accounts) {
@@ -384,16 +388,33 @@ const scanTab = () => handleQrSource(async () => {
   }
 });
 
-// Result handed over by the camera scanner tab (scan.html)
+// Result handed over by the scanner tab (scan.html). It stays in session storage until the account is
+// saved or cancelled, because the browser can close the popup at any moment.
+async function discardPendingScan() {
+  const ts = state.pendingScan;
+  if (ts === null) return;
+  state.pendingScan = null;
+  try {
+    const { avPendingScan } = await chrome.storage.session.get('avPendingScan');
+    if (avPendingScan?.ts === ts) await chrome.storage.session.remove('avPendingScan'); // keep a newer scan
+  } catch { /* the expiry alarm removes it */ }
+}
+
+function cancelForm() {
+  discardPendingScan();
+  showList();
+}
+
 async function consumePendingScan() {
   try {
     const { avPendingScan } = await chrome.storage.session.get('avPendingScan');
     if (!avPendingScan) return;
-    await chrome.storage.session.remove('avPendingScan');
-    if (Date.now() - avPendingScan.ts > 10 * 60 * 1000) return;
+    state.pendingScan = avPendingScan.ts;
+    if (Date.now() - avPendingScan.ts > 10 * 60 * 1000) return await discardPendingScan();
     if (!await checkSession()) return;
     openForm();
-    await handleScannedText(avPendingScan.text);
+    try { parseAnyUri(avPendingScan.text); } catch (ex) { await discardPendingScan(); throw ex; } // can never be saved
+    if (await handleScannedText(avPendingScan.text)) await discardPendingScan();
   } catch (ex) {
     toast(ex.message || 'Could not read the scanned code', true);
   }
@@ -608,7 +629,7 @@ function bind() {
   };
   $('#btn-settings').onclick = () => { renderSettings(); showView('settings'); };
   $('#btn-lock').onclick = lockNow;
-  $('#form-back').onclick = showList;
+  $('#form-back').onclick = cancelForm;
   $('#settings-back').onclick = showList;
 
   $('#search').addEventListener('input', (e) => { state.query = e.target.value; renderList(); });
@@ -659,7 +680,7 @@ function bind() {
   });
 
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !$('.overlay') && (state.view === 'form' || state.view === 'settings')) showList();
+    if (e.key === 'Escape' && !$('.overlay') && (state.view === 'form' || state.view === 'settings')) cancelForm();
   });
 
   // lock screen
