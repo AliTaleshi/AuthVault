@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "AuthVault \u2013 2FA Authenticator",
   "short_name": "AuthVault",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "Offline TOTP authenticator with optional vault encryption, encrypted backups, QR transfer and per-site fill.",
   "action": {
     "default_title": "AuthVault",

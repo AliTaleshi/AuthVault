@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.4.1
 
 - Kept a scanned QR code until the account is saved or cancelled, so closing the popup early no longer loses it.
 - Kept the scan tab open and made its message say that the account still has to be saved.
